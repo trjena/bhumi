@@ -21,8 +21,8 @@ class LandViewModel(application: Application) : AndroidViewModel(application) {
     private val _lands = MutableStateFlow<List<Land>>(emptyList())
     val lands: StateFlow<List<Land>> = _lands.asStateFlow()
 
-    private val _selectedMapLandId = MutableStateFlow<String?>(null)
-    val selectedMapLandId: StateFlow<String?> = _selectedMapLandId.asStateFlow()
+    private val _selectedMapLandIds = MutableStateFlow<Set<String>>(emptySet())
+    val selectedMapLandIds: StateFlow<Set<String>> = _selectedMapLandIds.asStateFlow()
 
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
@@ -65,14 +65,24 @@ class LandViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeLand(id: String) {
         _lands.update { current -> current.filterNot { it.id == id } }
-        if (_selectedMapLandId.value == id) {
-            _selectedMapLandId.value = null
-        }
+        _selectedMapLandIds.update { it - id }
         persist()
     }
 
+    /** Replace selection with a single land (e.g. open from lands list). */
     fun selectLandOnMap(id: String?) {
-        _selectedMapLandId.value = id
+        _selectedMapLandIds.value = if (id == null) emptySet() else setOf(id)
+    }
+
+    /** Toggle a land in/out of the map selection. */
+    fun toggleLandOnMap(id: String) {
+        _selectedMapLandIds.update { current ->
+            if (id in current) current - id else current + id
+        }
+    }
+
+    fun clearMapLandSelection() {
+        _selectedMapLandIds.value = emptySet()
     }
 
     fun syncLands(onResult: (Result<Int>) -> Unit) {
@@ -82,10 +92,9 @@ class LandViewModel(application: Application) : AndroidViewModel(application) {
             _isSyncing.value = true
             val result = runCatching {
                 val remoteLands = withContext(Dispatchers.IO) { LandApi.fetchLands() }
+                val remoteIds = remoteLands.map { it.id }.toSet()
                 _lands.value = remoteLands
-                if (_selectedMapLandId.value !in remoteLands.map { it.id }) {
-                    _selectedMapLandId.value = null
-                }
+                _selectedMapLandIds.update { it.intersect(remoteIds) }
                 persist()
                 remoteLands.size
             }

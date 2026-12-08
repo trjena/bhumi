@@ -9,11 +9,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -51,6 +53,15 @@ import com.shieldteq.bhumi.data.Land
 import com.shieldteq.bhumi.ui.land.LandViewModel
 import kotlinx.coroutines.tasks.await
 
+private val polygonColors = listOf(
+    Color(0xFF3F51B5) to Color(0x553F51B5),
+    Color(0xFF00897B) to Color(0x5500897B),
+    Color(0xFFE65100) to Color(0x55E65100),
+    Color(0xFF6A1B9A) to Color(0x556A1B9A),
+    Color(0xFFC62828) to Color(0x55C62828),
+    Color(0xFF4527A0) to Color(0x554527A0),
+)
+
 @Composable
 fun MapScreen(
     viewModel: LandViewModel,
@@ -58,7 +69,7 @@ fun MapScreen(
 ) {
     val context = LocalContext.current
     val lands by viewModel.lands.collectAsStateWithLifecycle()
-    val selectedLandId by viewModel.selectedMapLandId.collectAsStateWithLifecycle()
+    val selectedLandIds by viewModel.selectedMapLandIds.collectAsStateWithLifecycle()
 
     var dropdownExpanded by remember { mutableStateOf(false) }
     var isMapLoaded by remember { mutableStateOf(false) }
@@ -85,17 +96,25 @@ fun MapScreen(
         }
     }
 
-    val selectedLand = lands.firstOrNull { it.id == selectedLandId }
+    val selectedLands = remember(lands, selectedLandIds) {
+        lands.filter { it.id in selectedLandIds }
+    }
+    val selectionLabel = when (selectedLands.size) {
+        0 -> "No land selected"
+        1 -> selectedLands.first().name
+        else -> "${selectedLands.size} lands selected"
+    }
+
     val cameraPositionState = rememberCameraPositionState {
         position = CameraPosition.fromLatLngZoom(LatLng(20.5937, 78.9629), 5f)
     }
 
     // Wait until the map has a real size before moving the camera (avoids LatLngBounds crash).
-    LaunchedEffect(isMapLoaded, selectedLandId, selectedLand, hasLocationPermission) {
+    LaunchedEffect(isMapLoaded, selectedLandIds, selectedLands, hasLocationPermission) {
         if (!isMapLoaded) return@LaunchedEffect
 
-        if (selectedLand != null) {
-            focusLand(cameraPositionState, selectedLand)
+        if (selectedLands.isNotEmpty()) {
+            focusLands(cameraPositionState, selectedLands)
         } else if (hasLocationPermission) {
             focusCurrentLocation(context, cameraPositionState)
         }
@@ -112,11 +131,11 @@ fun MapScreen(
                     .padding(16.dp)
             ) {
                 OutlinedTextField(
-                    value = selectedLand?.name ?: "No land selected",
+                    value = selectionLabel,
                     onValueChange = {},
                     readOnly = true,
                     enabled = false,
-                    label = { Text("Select land") },
+                    label = { Text("Select lands") },
                     trailingIcon = {
                         Icon(Icons.Default.ArrowDropDown, contentDescription = null)
                     },
@@ -142,18 +161,32 @@ fun MapScreen(
                     modifier = Modifier.fillMaxWidth(0.9f)
                 ) {
                     DropdownMenuItem(
-                        text = { Text("No land selected") },
+                        text = { Text("Clear selection") },
                         onClick = {
-                            viewModel.selectLandOnMap(null)
+                            viewModel.clearMapLandSelection()
                             dropdownExpanded = false
                         }
                     )
                     lands.forEach { land ->
+                        val checked = land.id in selectedLandIds
                         DropdownMenuItem(
-                            text = { Text(land.name) },
+                            text = {
+                                Row {
+                                    Text(
+                                        text = land.name,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (checked) {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            contentDescription = "Selected"
+                                        )
+                                    }
+                                }
+                            },
                             onClick = {
-                                viewModel.selectLandOnMap(land.id)
-                                dropdownExpanded = false
+                                viewModel.toggleLandOnMap(land.id)
+                                // Keep menu open so multiple lands can be toggled.
                             }
                         )
                     }
@@ -172,13 +205,14 @@ fun MapScreen(
                 ),
                 onMapLoaded = { isMapLoaded = true }
             ) {
-                selectedLand?.let { land ->
+                selectedLands.forEachIndexed { index, land ->
                     val points = land.coordinates.map { LatLng(it.latitude, it.longitude) }
                     if (points.size >= 3) {
+                        val (stroke, fill) = polygonColors[index % polygonColors.size]
                         Polygon(
                             points = points,
-                            fillColor = Color(0x553F51B5),
-                            strokeColor = Color(0xFF3F51B5),
+                            fillColor = fill,
+                            strokeColor = stroke,
                             strokeWidth = 4f
                         )
                     }
@@ -225,13 +259,15 @@ private suspend fun focusCurrentLocation(
     }
 }
 
-private suspend fun focusLand(
+private suspend fun focusLands(
     cameraPositionState: CameraPositionState,
-    land: Land
+    lands: List<Land>
 ) {
-    if (land.coordinates.isEmpty()) return
+    val points = lands.flatMap { land ->
+        land.coordinates.map { LatLng(it.latitude, it.longitude) }
+    }
+    if (points.isEmpty()) return
 
-    val points = land.coordinates.map { LatLng(it.latitude, it.longitude) }
     val center = LatLng(
         points.map { it.latitude }.average(),
         points.map { it.longitude }.average()
