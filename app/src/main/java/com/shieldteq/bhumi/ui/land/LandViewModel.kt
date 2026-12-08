@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.shieldteq.bhumi.data.GeoCoordinate
 import com.shieldteq.bhumi.data.Land
+import com.shieldteq.bhumi.data.LandApi
 import com.shieldteq.bhumi.data.LandRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +23,9 @@ class LandViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _selectedMapLandId = MutableStateFlow<String?>(null)
     val selectedMapLandId: StateFlow<String?> = _selectedMapLandId.asStateFlow()
+
+    private val _isSyncing = MutableStateFlow(false)
+    val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -69,6 +73,25 @@ class LandViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectLandOnMap(id: String?) {
         _selectedMapLandId.value = id
+    }
+
+    fun syncLands(onResult: (Result<Int>) -> Unit) {
+        if (_isSyncing.value) return
+
+        viewModelScope.launch {
+            _isSyncing.value = true
+            val result = runCatching {
+                val remoteLands = withContext(Dispatchers.IO) { LandApi.fetchLands() }
+                _lands.value = remoteLands
+                if (_selectedMapLandId.value !in remoteLands.map { it.id }) {
+                    _selectedMapLandId.value = null
+                }
+                persist()
+                remoteLands.size
+            }
+            _isSyncing.value = false
+            onResult(result)
+        }
     }
 
     private fun persist() {
